@@ -1,0 +1,219 @@
+/*
+ * This problem was asked by Facebook.
+ *
+ * On a mysterious island there are creatures known as Quxes which come in
+ * three colors: red, green, and blue. One power of the Qux is that if two of
+ * them are standing next to each other, they can transform into a single
+ * creature of the third color.
+ *
+ * Given N Quxes standing in a line, determine the smallest number of them
+ * remaining after any possible sequence of such transformations.
+ *
+ * For example, given the input ['R', 'G', 'B', 'G', 'B'], it is possible to
+ * end up with a single Qux through the following steps:
+ *
+ *         Arrangement       |   Change
+ * ----------------------------------------
+ * ['R', 'G', 'B', 'G', 'B'] | (R, G) -> B
+ * ['B', 'B', 'G', 'B']      | (B, G) -> R
+ * ['B', 'R', 'B']           | (R, B) -> G
+ * ['B', 'G']                | (B, G) -> R
+ * ['R']                     |
+ *
+ * (In JavaScript the line of Quxes is a string such as "RGBGB", one character per Qux.)
+ */
+
+"use strict";
+
+/**
+ * Closed form, from one invariant. A transformation changes the three colour counts (R, G, B) by
+ * (-1, -1, +1) in some order, so every count flips parity at once: the parities of the three counts always
+ * differ from each other in the same pattern. If all three counts have the same parity, that stays true
+ * after every move; one Qux left would be parities (1, 0, 0), which is impossible, so at least 2 must
+ * remain. Otherwise the line can always be reduced to a single Qux.
+ * Therefore, with counts r, g, b:
+ * - only one colour present (two counts are 0): nothing can combine, the answer is N;
+ * - otherwise, if r, g and b all have the same parity: 2;
+ * - otherwise: 1.
+ * (An empty line has 0.) Characters must be 'R', 'G' or 'B', otherwise RangeError.
+ *
+ * The answers 1 and 2 rely on a constructive argument (a mixed line can always make progress); the tests
+ * confirm the whole formula against an exhaustive search of every line of up to 8 Quxes.
+ *
+ * Time Complexity: O(N)
+ * Space Complexity: O(1)
+ */
+function minQuxesRemaining(quxes) {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let i = 0; i < quxes.length; i++) {
+    switch (quxes[i]) {
+      case "R":
+        r++;
+        break;
+      case "G":
+        g++;
+        break;
+      case "B":
+        b++;
+        break;
+      default:
+        throw new RangeError("quxes must be 'R', 'G' or 'B'");
+    }
+  }
+  const zeros = (r === 0 ? 1 : 0) + (g === 0 ? 1 : 0) + (b === 0 ? 1 : 0);
+  if (zeros >= 2) {
+    return quxes.length;
+  }
+  if (r % 2 === g % 2 && g % 2 === b % 2) {
+    return 2;
+  }
+  return 1;
+}
+
+/** Independent oracle: try every possible sequence of merges (memoised on the arrangement). */
+function minQuxesRemainingBySearch(quxes) {
+  return best(quxes, new Map());
+}
+
+function third(a, b) {
+  return String.fromCharCode("R".charCodeAt(0) + "G".charCodeAt(0) + "B".charCodeAt(0) - a.charCodeAt(0) - b.charCodeAt(0));
+}
+
+function best(line, memo) {
+  const cached = memo.get(line);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let smallest = line.length;
+  for (let i = 0; i + 1 < line.length; i++) {
+    if (line[i] !== line[i + 1]) {
+      const merged = line.substring(0, i) + third(line[i], line[i + 1]) + line.substring(i + 2);
+      smallest = Math.min(smallest, best(merged, memo));
+    }
+  }
+  memo.set(line, smallest);
+  return smallest;
+}
+
+// --- Test Suite ---
+
+/** Small seeded PRNG (mulberry32); Java's Random stream cannot be reproduced. */
+class SeededRandom {
+  constructor(seed) {
+    this.state = seed >>> 0;
+  }
+
+  nextDouble() {
+    this.state = (this.state + 0x6d2b79f5) >>> 0;
+    let t = this.state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  nextInt(bound) {
+    return Math.floor(this.nextDouble() * bound);
+  }
+
+  nextBoolean() {
+    return this.nextDouble() < 0.5;
+  }
+}
+
+let failures = 0;
+function check(number, ok, description) {
+  console.log(`Test ${number}: ${ok ? "PASS" : "FAIL"} | ${description}`);
+  if (!ok) failures++;
+}
+
+function throwsError(fn, ErrorClass) {
+  try {
+    fn();
+  } catch (e) {
+    return e instanceof ErrorClass;
+  }
+  return false;
+}
+
+/** Every string over R, G, B of the given length. */
+function allLines(prefix, length, out) {
+  if (prefix.length === length) {
+    out.push(prefix);
+    return;
+  }
+  for (const c of "RGB") {
+    allLines(prefix + c, length, out);
+  }
+}
+
+function runTests() {
+  let result = minQuxesRemaining("RGBGB");
+  check(1, result === 1, `prompt example reduces to a single Qux | Expected: 1, Got: ${result}`);
+
+  const lines = ["", "R", "RRR", "RG", "RGB", "RRGG", "RRG", "RRGGBB", "RGG"];
+  const expected = [0, 1, 3, 1, 2, 2, 1, 2, 1];
+  let number = 1;
+  for (let i = 0; i < lines.length; i++) {
+    number++;
+    result = minQuxesRemaining(lines[i]);
+    const oracle = minQuxesRemainingBySearch(lines[i]);
+    check(
+      number,
+      result === expected[i] && expected[i] === oracle,
+      `${lines[i] === "" ? "(empty)" : lines[i]} | Expected: ${expected[i]}, Got: ${result}, search says: ${oracle}`
+    );
+  }
+
+  number++;
+  let bad = [];
+  let total = 0;
+  for (let length = 0; length <= 8; length++) {
+    const all = [];
+    allLines("", length, all);
+    for (const line of all) {
+      total++;
+      if (minQuxesRemaining(line) !== minQuxesRemainingBySearch(line)) {
+        bad.push(line);
+      }
+    }
+  }
+  check(number, bad.length === 0 && total === 9841, `all ${total} lines of 0-8 Quxes match exhaustive search | Bad: [${bad.slice(0, 3).join(", ")}]`);
+
+  number++;
+  const rng = new SeededRandom(110);
+  bad = [];
+  for (let round = 0; round < 60; round++) {
+    let line = "";
+    const length = 9 + rng.nextInt(3);
+    for (let i = 0; i < length; i++) {
+      line += "RGB"[rng.nextInt(3)];
+    }
+    if (minQuxesRemaining(line) !== minQuxesRemainingBySearch(line)) {
+      bad.push(line);
+    }
+  }
+  check(number, bad.length === 0, `60 seeded random lines of 9-11 Quxes also match | Bad: [${bad.slice(0, 3).join(", ")}]`);
+
+  number++;
+  const sixes = [];
+  allLines("", 6, sixes);
+  const results = new Set();
+  for (const line of sixes) {
+    results.add(minQuxesRemaining(line));
+  }
+  const sortedResults = [...results].sort((a, b) => a - b);
+  check(
+    number,
+    sortedResults.length === 3 && sortedResults[0] === 1 && sortedResults[1] === 2 && sortedResults[2] === 6,
+    `on 6 Quxes the answers 1, 2 and 6 all occur | Got: [${sortedResults.join(", ")}]`
+  );
+
+  number++;
+  check(number, throwsError(() => minQuxesRemaining("RX"), RangeError), "an unknown colour raises RangeError");
+
+  if (failures > 0) process.exitCode = 1;
+}
+
+runTests();
