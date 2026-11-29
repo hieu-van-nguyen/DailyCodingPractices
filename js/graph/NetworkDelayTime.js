@@ -1,0 +1,283 @@
+/*
+ * This problem was asked by Twitter.
+ *
+ * A network consists of nodes labeled 0 to N. You are given a list of edges
+ * (a, b, t), describing the time t it takes for a message to be sent from
+ * node a to node b. Whenever a node receives a message, it immediately
+ * passes the message on to a neighboring node, if possible.
+ *
+ * Assuming all nodes are connected, determine how long it will take for
+ * every node to receive a message that begins at node 0.
+ *
+ * For example, given N = 5, and the following edges:
+ *
+ * edges = [
+ *     (0, 1, 5),
+ *     (0, 2, 3),
+ *     (0, 5, 4),
+ *     (1, 3, 8),
+ *     (2, 3, 1),
+ *     (3, 5, 10),
+ *     (3, 4, 5)
+ * ]
+ *
+ * You should return 9, because propagating the message from 0 -> 2 -> 3 -> 4
+ * will take that much time.
+ *
+ * (JavaScript: each edge is an array [a, b, t]; the list of edges is an array of such arrays.)
+ */
+
+"use strict";
+
+/** Seeded PRNG (mulberry32) standing in for java.util.Random(seed). */
+class SeededRandom {
+  constructor(seed) {
+    this.state = seed >>> 0;
+  }
+
+  next32() {
+    this.state = (this.state + 0x6d2b79f5) >>> 0;
+    let t = this.state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (t ^ (t >>> 14)) >>> 0;
+  }
+
+  nextInt(bound) {
+    return Math.floor((this.next32() / 4294967296) * bound);
+  }
+
+  nextDouble() {
+    return this.next32() / 4294967296;
+  }
+
+  nextBoolean() {
+    return this.nextInt(2) === 1;
+  }
+}
+
+/** Small binary min-heap ordered by a comparator. */
+class MinHeap {
+  constructor(compare) {
+    this.compare = compare;
+    this.items = [];
+  }
+
+  isEmpty() {
+    return this.items.length === 0;
+  }
+
+  add(value) {
+    const items = this.items;
+    items.push(value);
+    let i = items.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (this.compare(items[i], items[parent]) >= 0) break;
+      [items[i], items[parent]] = [items[parent], items[i]];
+      i = parent;
+    }
+  }
+
+  poll() {
+    const items = this.items;
+    const top = items[0];
+    const last = items.pop();
+    if (items.length > 0) {
+      items[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let smallest = i;
+        if (l < items.length && this.compare(items[l], items[smallest]) < 0) smallest = l;
+        if (r < items.length && this.compare(items[r], items[smallest]) < 0) smallest = r;
+        if (smallest === i) break;
+        [items[i], items[smallest]] = [items[smallest], items[i]];
+        i = smallest;
+      }
+    }
+    return top;
+  }
+}
+
+const INF = Infinity;
+
+/**
+ * A node hears the message at the length of the shortest path from node 0, because every node forwards it
+ * immediately along all of its edges (the message travels all routes at once). So run Dijkstra from node 0
+ * and the answer is the largest shortest-path distance: the moment the last node is reached.
+ *
+ * Nodes are labelled 0..n inclusive (n + 1 nodes, as in the prompt, where N = 5 gives nodes 0 to 5).
+ * Edges are directed ([a, b, t], time t >= 0); parallel edges are fine. Throws
+ * RangeError for a bad node label, a negative time, an edge that is not a triple, or if
+ * some node can never receive the message (the prompt promises this does not happen). Distances are Numbers
+ * (a sum of int times stays far below 2^53 for any realistic path length).
+ *
+ * Time Complexity: O(E log V)
+ * Space Complexity: O(V + E)
+ */
+function networkDelayTime(n, edges) {
+  if (n < 0) {
+    throw new RangeError("n must not be negative");
+  }
+  const adjacency = Array.from({ length: n + 1 }, () => []);
+  for (const edge of edges) {
+    if (edge.length !== 3) {
+      throw new RangeError("each edge must be [a, b, t]");
+    }
+    const [a, b, t] = edge;
+    if (!(0 <= a && a <= n && 0 <= b && b <= n)) {
+      throw new RangeError("edge " + fmt(edge) + " uses a node outside 0.." + n);
+    }
+    if (t < 0) {
+      throw new RangeError("times must not be negative");
+    }
+    adjacency[a].push([b, t]);
+  }
+
+  const distance = new Array(n + 1).fill(INF);
+  distance[0] = 0;
+  const heap = new MinHeap((x, y) => x[0] - y[0]);
+  heap.add([0, 0]);
+  while (!heap.isEmpty()) {
+    const top = heap.poll();
+    const d = top[0];
+    const node = top[1];
+    if (d > distance[node]) {
+      continue;
+    }
+    for (const next of adjacency[node]) {
+      const candidate = d + next[1];
+      if (candidate < distance[next[0]]) {
+        distance[next[0]] = candidate;
+        heap.add([candidate, next[0]]);
+      }
+    }
+  }
+
+  let slowest = 0;
+  for (const d of distance) {
+    slowest = Math.max(slowest, d);
+  }
+  if (slowest === INF) {
+    throw new RangeError("some node never receives the message");
+  }
+  return slowest;
+}
+
+/** Independent oracle: relax every edge n times (no heap, no adjacency lists). */
+function networkDelayTimeBellmanFord(n, edges) {
+  const distance = new Array(n + 1).fill(INF);
+  distance[0] = 0;
+  for (let round = 0; round < n; round++) {
+    for (const edge of edges) {
+      if (distance[edge[0]] !== INF && distance[edge[0]] + edge[2] < distance[edge[1]]) {
+        distance[edge[1]] = distance[edge[0]] + edge[2];
+      }
+    }
+  }
+  let slowest = 0;
+  for (const d of distance) {
+    slowest = Math.max(slowest, d);
+  }
+  if (slowest === INF) {
+    throw new RangeError("unreachable");
+  }
+  return slowest;
+}
+
+/** Formats nested arrays like Java's Arrays.toString. */
+function fmt(x) {
+  if (Array.isArray(x)) return "[" + x.map(fmt).join(", ") + "]";
+  return String(x);
+}
+
+// --- Test Suite ---
+
+let failures = 0;
+function check(number, ok, description) {
+  console.log(`Test ${number}: ${ok ? "PASS" : "FAIL"} | ${description}`);
+  if (!ok) failures++;
+}
+
+function raises(n, edges) {
+  try {
+    networkDelayTime(n, edges);
+    return false;
+  } catch (e) {
+    return e instanceof RangeError;
+  }
+}
+
+function runTests() {
+  const prompt = [[0, 1, 5], [0, 2, 3], [0, 5, 4], [1, 3, 8], [2, 3, 1], [3, 5, 10], [3, 4, 5]];
+  let result = networkDelayTime(5, prompt);
+  check(1, result === 9, "prompt example: 0 -> 2 -> 3 -> 4 | Expected: 9, Got: " + result);
+
+  result = networkDelayTime(0, []);
+  check(2, result === 0, "a single node already has the message | Got: " + result);
+
+  result = networkDelayTime(3, [[0, 1, 2], [1, 2, 2], [2, 3, 2]]);
+  check(3, result === 6, "a chain adds up | Got: " + result);
+
+  result = networkDelayTime(2, [[0, 1, 10], [0, 1, 3], [1, 2, 1]]);
+  check(4, result === 4, "parallel edges use the faster one | Got: " + result);
+
+  result = networkDelayTime(2, [[0, 1, 10], [0, 2, 1], [2, 1, 2]]);
+  check(5, result === 3, "a longer route can be faster (0 -> 2 -> 1 = 3 beats 10) | Got: " + result);
+
+  result = networkDelayTime(2, [[0, 1, 0], [1, 2, 0]]);
+  check(6, result === 0, "zero-time edges | Got: " + result);
+
+  result = networkDelayTime(1, [[0, 1, 4], [1, 0, 100]]);
+  check(7, result === 4, "edges are directed; the return edge is irrelevant | Got: " + result);
+
+  const names = ["node 2 unreachable", "edges only point towards node 0", "label outside 0..N", "negative time"];
+  const ns = [2, 1, 1, 1];
+  const badEdges = [[[0, 1, 1]], [[1, 0, 1]], [[0, 5, 1]], [[0, 1, -1]]];
+  for (let i = 0; i < names.length; i++) {
+    check(8 + i, raises(ns[i], badEdges[i]), names[i] + " raises RangeError");
+  }
+
+  const rng = new SeededRandom(97);
+  let bad = 0;
+  let reachable = 0;
+  let unreachable = 0;
+  for (let round = 0; round < 600; round++) {
+    const n = rng.nextInt(8);
+    const edges = new Array(rng.nextInt(15));
+    for (let i = 0; i < edges.length; i++) {
+      edges[i] = [rng.nextInt(n + 1), rng.nextInt(n + 1), rng.nextInt(10)];
+    }
+    const outcomes = [0, 0];
+    for (let f = 0; f < 2; f++) {
+      try {
+        outcomes[f] = f === 0 ? networkDelayTime(n, edges) : networkDelayTimeBellmanFord(n, edges);
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        outcomes[f] = -1;
+      }
+    }
+    if (outcomes[0] !== -1) {
+      reachable++;
+    } else {
+      unreachable++;
+    }
+    if (outcomes[0] !== outcomes[1]) {
+      bad++;
+    }
+  }
+  check(12, bad === 0 && reachable > 50 && unreachable > 50,
+    "600 seeded random directed graphs match Bellman-Ford, including which are unreachable (" + reachable
+      + " reachable, " + unreachable + " not) | Bad: " + bad);
+
+  // Python-free extra: times near the int limit must not overflow when summed along a path.
+  const INT_MAX = 2147483647;
+  const big = networkDelayTime(2, [[0, 1, INT_MAX], [1, 2, INT_MAX]]);
+  check(13, big === 2 * INT_MAX, "path sums beyond int range are exact (Number distances) | Got: " + big);
+
+  if (failures > 0) process.exitCode = 1;
+}
+
+runTests();
